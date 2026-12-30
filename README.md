@@ -69,8 +69,8 @@ The project turns lecture-slide DBMS concepts into workflows that can actually b
 - Sender debit + receiver credit
 - `COMMIT` on success
 - `ROLLBACK` on failure
-- Row-level locking
-- Optimistic concurrency using a `version` column
+- Account-row locking via SQLAlchemy `with_for_update()` on backends that support it
+- A `version` counter incremented when account balances are updated
 - Transaction logging and status tracking
 
 ### 🛡️ Fraud Detection
@@ -244,7 +244,7 @@ erDiagram
 | **Constraints** | Foreign keys, unique constraints, `CHECK (balance >= 0)`, `CHECK (amount > 0)` |
 | **Joins** | Sender/receiver relationships through UPI IDs, accounts and users |
 | **Aggregation** | `SUM`, `COUNT`, `AVG`, `GROUP BY` for reporting |
-| **Concurrency Control** | `version` column for optimistic locking + InnoDB row-level locking |
+| **Concurrency Control** | Ordered account-row locking via `with_for_update()` where supported; incrementing `version` counter |
 | **Fraud Detection** | Rules such as `high_value`, `rapid_fire`, `repeated_failures` writing to `fraud_flags` |
 | **Auditability** | Transaction and status changes captured through database logging/triggers |
 
@@ -307,7 +307,7 @@ All identities, account details, balances and transfers are fictional demonstrat
 | Layer | Technology | Purpose |
 |---|---|---|
 | **Backend** | Flask 3 + Blueprints | Modular application layer |
-| **ORM** | SQLAlchemy 2 + Flask-Migrate | Models, migrations, connection pooling |
+| **ORM** | Flask-SQLAlchemy 3 + SQLAlchemy 2 | ORM models and database sessions |
 | **Application database** | SQLite by default; MySQL can be selected with `DATABASE_URL` | Runtime persistence |
 | **MySQL learning assets** | MySQL 8 SQL scripts in `database/` | Separate examples of schema objects, views, triggers and stored procedures |
 | **Auth** | Flask-Login + Werkzeug hashing | Session management and password security |
@@ -404,7 +404,7 @@ python -m venv venv
 **Windows**
 
 ```bash
-venv\\Scripts\\activate
+venv\Scripts\activate
 ```
 
 **macOS / Linux**
