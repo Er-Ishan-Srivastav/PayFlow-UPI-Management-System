@@ -122,7 +122,7 @@ flowchart LR
         RAW["PyMySQL / Raw SQL"]
     end
 
-    subgraph DB["🗄️ Database Layer — MySQL 8"]
+    subgraph DB["🗄️ Database Layer — SQLite default / MySQL optional"]
         TABLES["Tables + Constraints"]
         IDX["Indexes"]
         VIEWS["Views"]
@@ -169,54 +169,48 @@ This separation also makes parallel team development easier by giving each contr
 
 ## 🔁 Transaction Lifecycle
 
+The live Flask route calls `perform_transfer()` in `app/utils/transaction_helpers.py`. That Python service performs the validations, fraud checks, account locking, balance updates and transaction/audit writes through SQLAlchemy.
+
 ```mermaid
 sequenceDiagram
     autonumber
     participant U as Sender
     participant F as Flask App
-    participant E as Transaction Engine
-    participant P as Stored Procedure
-    participant DB as MySQL
+    participant E as Python Transfer Service
+    participant DB as SQLAlchemy Database
     participant FR as Fraud Engine
 
     U->>F: Enter receiver UPI + amount
-    F->>DB: Validate receiver and ownership
-    F->>DB: Validate sender balance
-    F->>E: Start transfer
-    E->>P: Call sp_transfer_money()
-    P->>DB: BEGIN TRANSACTION
-
-    P->>DB: Lock sender row
-    P->>DB: Lock receiver row
-    Note over DB: SELECT ... FOR UPDATE
-
-    P->>DB: Debit sender
-    P->>DB: Credit receiver
-    P->>DB: INSERT transaction
-    P->>DB: INSERT audit/log records
+    F->>E: perform_transfer(...)
+    E->>DB: Resolve UPI IDs and account rows
+    E->>DB: Validate account status and PIN
+    E->>FR: Evaluate transfer rules
+    FR-->>E: Allow / flag / block
+    E->>DB: Lock account rows (where supported)
+    E->>DB: Debit, credit and insert transaction
 
     alt All operations succeed
-        P->>DB: COMMIT
-        DB-->>F: SUCCESS
-        F->>FR: Evaluate fraud rules
-        FR-->>F: Flags / clear
-        F-->>U: Payment successful
-    else Any operation fails
-        P->>DB: ROLLBACK
-        DB-->>F: ERROR
-        F-->>U: Payment failed
+        E->>DB: Commit SQLAlchemy session
+        DB-->>E: SUCCESS
+        E-->>F: Payment successful
+        F-->>U: Show confirmation
+    else An operation fails
+        E->>DB: Roll back the transfer
+        DB-->>E: ERROR
+        E-->>F: Failure result and reference
+        F-->>U: Show failure message
     end
 ```
 
+> **MySQL companion script:** `database/stored_procedures.sql` also contains `sp_transfer_money()`, a database-side implementation of the transfer rules. The current Flask route does not call that stored procedure; it uses the Python/SQLAlchemy implementation described above.
+
 ### ACID Guarantee
 
-The central invariant is simple:
+The intended invariant is:
 
-> **A transfer either completes as a complete unit or it does not happen.**
+> **A transfer either commits its debit, credit and transaction record together, or the balance changes are rolled back.**
 
-If the debit succeeds but a later operation fails, the transaction is rolled back so the sender is not left debited without the corresponding receiver credit.
-
----
+The transfer service uses one SQLAlchemy session transaction for the balance updates and successful transaction record. On an exception it rolls back the transfer and attempts to persist a failed transaction record separately.
 
 ## 🗄️ Database Design
 
@@ -298,15 +292,15 @@ upi_db
 
 <div align="center">
 
-| 👥 Dummy Users | 🏦 Bank Accounts | 💳 UPI IDs | 🤝 Beneficiaries | 🔁 Transactions |
-|:---:|:---:|:---:|:---:|:---:|
-| **1,000** | **1,231** | **1,000** | **2,970** | **10,000** |
+| 👥 Demo Customers | 🛡️ Admin | 🏦 Bank Accounts | 💳 UPI IDs | 🤝 Beneficiaries | 🔁 Transactions |
+|:---:|:---:|:---:|:---:|:---:|:---:|
+| **5** | **1** | **6** | **6** | **6** | **65** |
 
 </div>
 
-The seeded dataset is intentionally large enough to make **reporting, indexing, transaction history, aggregation, and fraud-detection features meaningful during a demonstration**.
+These are the current counts produced by `app/seed.py`: five demo customers, one admin user, six linked bank accounts, six UPI IDs, six beneficiary records and 65 simulated transaction rows. The transaction dates are generated relative to the time the seed runs.
 
----
+All identities, account details, balances and transfers are fictional demonstration data. They do not connect to banks or real UPI payment rails.
 
 ## 🛠️ Technology Stack
 
@@ -314,18 +308,18 @@ The seeded dataset is intentionally large enough to make **reporting, indexing, 
 |---|---|---|
 | **Backend** | Flask 3 + Blueprints | Modular application layer |
 | **ORM** | SQLAlchemy 2 + Flask-Migrate | Models, migrations, connection pooling |
-| **Database** | MySQL 8.0 | Relational store and ACID transaction support |
-| **DB Driver** | PyMySQL | MySQL connectivity for raw SQL/procedure workflows |
+| **Application database** | SQLite by default; MySQL can be selected with `DATABASE_URL` | Runtime persistence |
+| **MySQL learning assets** | MySQL 8 SQL scripts in `database/` | Separate examples of schema objects, views, triggers and stored procedures |
 | **Auth** | Flask-Login + Werkzeug hashing | Session management and password security |
 | **Forms** | Flask-WTF + WTForms | CSRF-protected forms |
 | **Rate Limiting** | Flask-Limiter | Brute-force protection |
 | **Frontend** | Jinja2 + Bootstrap 5 + Chart.js | Responsive UI and analytics dashboards |
-| **Testing** | pytest + pytest-flask | Unit and integration testing |
+| **Testing** | pytest + pytest-flask | Unit and integration tests |
 | **Deployment** | Gunicorn + python-dotenv | Production-style application entrypoint |
 
-> The project intentionally demonstrates both **application-layer ORM interaction** and **database-layer SQL objects**, allowing DBMS concepts to remain visible and testable rather than hiding everything behind application code.
+> The Flask application uses SQLAlchemy models at runtime. The files under `database/` are companion MySQL scripts; `run.py` does not execute them automatically. The MySQL scripts target the `upi_db` database.
 
----
+The project intentionally demonstrates both **application-layer ORM interaction** and **database-layer SQL objects**. The runtime path and the standalone SQL learning assets are documented separately so the implementation is not mistaken for a live bank integration or an automatic stored-procedure deployment.
 
 ## 📁 Repository Structure
 
@@ -393,9 +387,10 @@ Recommended showcase sequence:
 
 ```bash
 Python >= 3.10
-MySQL 8.0+
 Git
 ```
+
+MySQL 8 is optional for exploring the companion SQL scripts. The Flask app uses SQLite by default.
 
 ### 1. Clone & Set Up the Environment
 
@@ -409,7 +404,7 @@ python -m venv venv
 **Windows**
 
 ```bash
-venv\Scripts\activate
+venv\\Scripts\\activate
 ```
 
 **macOS / Linux**
@@ -424,17 +419,36 @@ Install dependencies:
 pip install -r requirements.txt
 ```
 
-### 2. Configure the Database
+### 2. Configure the Application
 
 ```bash
 cp .env.example .env
 ```
 
-Edit `.env` with the local MySQL credentials and database configuration.
+Set `SECRET_KEY` to a long, random value before exposing the app outside your local machine.
 
-### 3. Initialize Schema, Objects and Seed Data
+- **SQLite quick start:** leave `DATABASE_URL` unset. The app defaults to a SQLite database at `/tmp/payflow-upi.db`; set `SQLITE_PATH` to choose another file path.
+- **MySQL runtime:** set `DATABASE_URL` to a MySQL SQLAlchemy URL and provision a schema that matches the current SQLAlchemy models. The repository's companion SQL scripts target `upi_db`; they are not run automatically by Flask.
 
-Run the database files in order:
+### 3. Run the Application
+
+```bash
+python run.py
+```
+
+At startup, `create_app()` creates any missing ORM tables and `run.py` seeds the demo data if the database is empty. The seed credentials are documented in the `app/seed.py` module; they are for local demonstration only and must be changed before any shared deployment.
+
+Then open:
+
+```text
+http://127.0.0.1:8080
+```
+
+### 4. Explore the Companion MySQL Scripts (Optional)
+
+The SQL files in `database/` are separate MySQL learning assets. They are not executed by `run.py` and are not required for the SQLite quick start. The schema script creates `upi_db`; the remaining scripts add indexes, views, triggers and stored procedures.
+
+Run them in this order in a MySQL 8 environment:
 
 ```bash
 mysql -u root -p < database/schema.sql
@@ -442,24 +456,9 @@ mysql -u root -p upi_db < database/indexes.sql
 mysql -u root -p upi_db < database/views.sql
 mysql -u root -p upi_db < database/triggers.sql
 mysql -u root -p upi_db < database/stored_procedures.sql
-mysql -u root -p upi_db < database/seed_data.sql
 ```
 
-> Database objects are created before seed data so that constraints, triggers, views and procedures are available during initialization.
-
-### 4. Run the Application
-
-```bash
-python run.py
-```
-
-Then open:
-
-```text
-http://127.0.0.1:5000
-```
-
----
+Review the SQL scripts against the current SQLAlchemy models before using them as the live application's MySQL schema.
 
 ## 🧪 Testing
 
