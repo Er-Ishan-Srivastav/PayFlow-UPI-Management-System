@@ -300,7 +300,9 @@ upi_db
 
 These are the current counts produced by `app/seed.py`: five demo customers, one admin user, six linked bank accounts, six UPI IDs, six beneficiary records and 65 simulated transaction rows. The transaction dates are generated relative to the time the seed runs.
 
-All identities, account details, balances and transfers are fictional demonstration data. They do not connect to banks or real UPI payment rails.
+An additional generated MySQL fixture, `database/seed_data_large.sql`, is documented in its header as containing 1,000 users and 10,000 transactions. That larger fixture is separate from the smaller runtime demo seed above; it is not loaded by `run.py`.
+
+All identities, account details, balances and transfers in these fixtures are fictional demonstration data. They do not connect to banks or real UPI payment rails.
 
 ## 🛠️ Technology Stack
 
@@ -314,7 +316,7 @@ All identities, account details, balances and transfers are fictional demonstrat
 | **Forms** | Flask-WTF + WTForms | CSRF-protected forms |
 | **Rate Limiting** | Flask-Limiter | Brute-force protection |
 | **Frontend** | Jinja2 + Bootstrap 5 + Chart.js | Responsive UI and analytics dashboards |
-| **Testing** | pytest + pytest-flask | Unit and integration tests |
+| **Testing** | pytest | Unit and integration tests |
 | **Deployment** | Gunicorn + python-dotenv | Production-style application entrypoint |
 
 > The Flask application uses SQLAlchemy models at runtime. The files under `database/` are companion MySQL scripts; `run.py` does not execute them automatically. The MySQL scripts target the `upi_db` database.
@@ -459,6 +461,18 @@ mysql -u root -p upi_db < database/stored_procedures.sql
 ```
 
 Review the SQL scripts against the current SQLAlchemy models before using them as the live application's MySQL schema.
+
+For static MySQL data, choose **one** fixture after the schema objects are created:
+
+```bash
+# Smaller hand-authored fixture
+mysql -u root -p upi_db < database/seed_data.sql
+
+# OR the generated large fixture (1,000 users / 10,000 transactions)
+mysql -u root -p upi_db < database/seed_data_large.sql
+```
+
+The small SQL fixture explicitly contains placeholder password/PIN hashes; use `app/seed.py` when you need the Flask demo login credentials and real Werkzeug hashes. Do not run both fixtures as sequential seed steps.
 
 ## 🧪 Testing
 
