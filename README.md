@@ -354,7 +354,6 @@ The project intentionally demonstrates both **application-layer ORM interaction*
 ┃ ┣ 📜 triggers.sql
 ┃ ┣ 📜 stored_procedures.sql
 ┃ ┗ 📜 seed_data.sql
-┣ 📂 migrations/
 ┣ 📂 tests/
 ┣ 📂 assets/
 ┃ ┗ 🖼️ payflow-banner.png
